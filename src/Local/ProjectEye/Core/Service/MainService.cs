@@ -19,17 +19,17 @@ namespace ProjectEye.Core.Service
         private DispatcherTimer work_timer;
         System.Diagnostics.Stopwatch workTimerStopwatch;
         /// <summary>
-        /// 离开检测计时器
-        /// </summary>
-        private DispatcherTimer leave_timer;
-        /// <summary>
-        /// 回来检测计时器
-        /// </summary>
-        private DispatcherTimer back_timer;
-        /// <summary>
         /// 繁忙检测，用于检测用户在休息提示界面是否超时不操作
         /// </summary>
         private DispatcherTimer busy_timer;
+        /// <summary>
+        /// 回来检测计时器，用于超时未处理进入离开状态后检测用户是否回来
+        /// </summary>
+        private DispatcherTimer resume_timer;
+        /// <summary>
+        /// 进入离开状态时的系统运行毫秒数
+        /// </summary>
+        private uint leaveTick;
         /// <summary>
         /// 用眼计时，用于定时统计和保存用户的用眼时长
         /// </summary>
@@ -114,67 +114,76 @@ namespace ProjectEye.Core.Service
 
             app.Exit += new ExitEventHandler(app_Exit);
             SystemEvents.PowerModeChanged += new PowerModeChangedEventHandler(OnPowerModeChanged);
+
+            // 添加 SessionSwitch 事件监听
+            SystemEvents.SessionSwitch += new SessionSwitchEventHandler(OnSessionSwitch);
         }
 
-        #region 初始化
+        /// <summary>
+        /// 处理 SessionSwitch 事件
+        /// </summary>
+        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            switch (e.Reason)
+            {
+                case SessionSwitchReason.SessionLock:
+                    // 锁屏，用户离开
+                    OnLeave(true);
+                    break;
+                case SessionSwitchReason.SessionUnlock:
+                    // 解锁，用户回来
+                    OnComeBack();
+                    break;
+            }
+        }
+
         public void Init()
         {
-            //关闭暂不提醒
+            // 关闭暂不提醒
             config.options.General.Noreset = false;
-            //关闭番茄时钟模式
+            // 关闭番茄时钟模式
             config.options.General.IsTomatoMode = false;
 
-            //初始化用眼计时器
+            // 初始化用眼计时器
             work_timer = new DispatcherTimer();
             work_timer.Tick += new EventHandler(timer_Tick);
             work_timer.Interval = new TimeSpan(0, config.options.General.WarnTime, 0);
             workTimerStopwatch = new Stopwatch();
-            //初始化离开检测计时器
-            leave_timer = new DispatcherTimer();
-            leave_timer.Tick += new EventHandler(leave_timer_Tick);
-            leave_timer.Interval = new TimeSpan(0, 5, 0);
-            //初始化回来检测计时器
-            back_timer = new DispatcherTimer();
-            back_timer.Tick += new EventHandler(back_timer_Tick);
-            back_timer.Interval = new TimeSpan(0, 1, 0);
-            //初始化繁忙计时器
+
+            // 初始化繁忙计时器
             busy_timer = new DispatcherTimer();
             busy_timer.Tick += new EventHandler(busy_timer_Tick);
             busy_timer.Interval = new TimeSpan(0, 0, 30);
-            //初始化用眼统计计时器
+
+            // 初始化回来检测计时器
+            resume_timer = new DispatcherTimer();
+            resume_timer.Tick += new EventHandler(resume_timer_Tick);
+            resume_timer.Interval = new TimeSpan(0, 0, 5);
+
+            // 初始化用眼统计计时器
             useeye_timer = new DispatcherTimer();
             useeye_timer.Tick += new EventHandler(useeye_timer_Tick);
             useeye_timer.Interval = new TimeSpan(0, 10, 0);
 
             date_timer = new DispatcherTimer();
             date_timer.Tick += new EventHandler(date_timer_Tick);
+
             /****调试模式代码****/
 #if DEBUG
-            //30秒提示休息
-            work_timer.Interval = new TimeSpan(0, 0, 30);
-            //20秒表示离开
-            leave_timer.Interval = new TimeSpan(0, 0, 20);
-            //每10秒检测回来
-            back_timer.Interval = new TimeSpan(0, 0, 10);
-            useeye_timer.Interval = new TimeSpan(0, 1, 0);
+    // 30秒提示休息
+    work_timer.Interval = new TimeSpan(0, 0, 30);
+    useeye_timer.Interval = new TimeSpan(0, 1, 0);
 #endif
 
             CreateTipWindows();
-
-            //记录鼠标坐标
-            SaveCursorPos();
-
             UpdateDateTimer();
-
             Start();
 
             config.Changed += Config_Changed;
 
-
-            //加载语言
+            // 加载语言
             HandleLanguageChanged();
         }
-        #endregion
 
         private void HandleLanguageChanged()
         {
@@ -231,40 +240,8 @@ namespace ProjectEye.Core.Service
             }
         }
 
-        private void busy_timer_Tick(object sender, EventArgs e)
-        {
-            Debug.WriteLine("用户超过20秒未处理");
-            //用户超过20秒未处理
-            busy_timer.Stop();
-
-            OnHandleTimeout?.Invoke(this, 0);
-           
-        }
-
-        private void back_timer_Tick(object sender, EventArgs e)
-        {
-            if (IsCursorPosChanged())
-            {
-                Debug.WriteLine("用户回来了");
-                back_timer.Stop();
-                DoStart(false);
-            }
-            SaveCursorPos();
-        }
-
-        private void leave_timer_Tick(object sender, EventArgs e)
-        {
-            if (IsUserLeave())
-            {
-                //用户离开了电脑
-                OnLeave();
-            }
-            SaveCursorPos();
-        }
-
         private void date_timer_Tick(object sender, EventArgs e)
         {
-
             date_timer.Stop();
             if (!isDateTimerReset)
             {
@@ -279,6 +256,16 @@ namespace ProjectEye.Core.Service
             {
                 UpdateDateTimer();
             }
+        }
+
+        private void busy_timer_Tick(object sender, EventArgs e)
+        {
+            Debug.WriteLine("用户超过20秒未处理");
+            //用户超过20秒未处理
+            busy_timer.Stop();
+
+            OnHandleTimeout?.Invoke(this, 0);
+           
         }
 
         #region 获取下一次休息剩余分钟数
@@ -328,23 +315,47 @@ namespace ProjectEye.Core.Service
         }
         #endregion
 
-        #region 进入离开状态
         /// <summary>
-        /// 进入离开状态
+        /// 用户离开时调用
         /// </summary>
-        public void OnLeave()
+        /// <param name="fromLock">是否由锁屏触发</param>
+        public void OnLeave(bool fromLock = false)
         {
-            Debug.WriteLine("用户离开了");
+            Debug.WriteLine(fromLock ? "用户离开了（锁屏）" : "用户离开了（超时未处理）");
             WindowManager.Hide("TipWindow");
-            leave_timer.Stop();
-            //停止所有服务
-            DoStop();
-            //启动back timer监听鼠标状态
-            back_timer.Start();
-            //事件响应
+            DoStop(); // 停止所有计时器
+            resume_timer.Stop();
+            if (!fromLock)
+            {
+                //非锁屏离开时启动键鼠输入检测，用户回来时自动恢复
+                leaveTick = unchecked((uint)Environment.TickCount);
+                resume_timer.Start();
+            }
             OnLeaveEvent?.Invoke(this, 0);
         }
-        #endregion
+
+        /// <summary>
+        /// 回来检测
+        /// </summary>
+        private void resume_timer_Tick(object sender, EventArgs e)
+        {
+            if (Win32APIHelper.IsUserActiveSince(leaveTick))
+            {
+                //检测到用户有键鼠输入，用户回来了
+                OnComeBack();
+            }
+        }
+
+        /// <summary>
+        /// 用户回来时调用
+        /// </summary>
+        private void OnComeBack()
+        {
+            Debug.WriteLine("用户回来了");
+            resume_timer.Stop();
+            DoStart(false); // 重新启动计时，尊重暂不提醒和番茄模式
+            OnReStartTimer?.Invoke(this, 0);
+        }
 
         #region 停止主进程。退出程序时调用
         /// <summary>
@@ -428,6 +439,8 @@ namespace ProjectEye.Core.Service
         #region 启动计时实际操作
         private void DoStart(bool isHard = true)
         {
+            //已恢复计时，停止回来检测
+            resume_timer.Stop();
             //允许硬启动，否则只有在关闭暂不提醒和番茄时钟模式时才允许启动工作计时
             if (isHard || !config.options.General.Noreset && !config.options.General.IsTomatoMode)
             {
@@ -435,8 +448,6 @@ namespace ProjectEye.Core.Service
                 work_timer.Start();
                 workTimerStopwatch.Restart();
             }
-            //离开监听
-            leave_timer.Start();
             //数据统计
             if (config.options.General.Data)
             {
@@ -459,8 +470,6 @@ namespace ProjectEye.Core.Service
             if (isHard)
             {
                 useeye_timer.Stop();
-                leave_timer.Stop();
-                back_timer.Stop();
             }
             busy_timer.Stop();
         }
@@ -528,52 +537,6 @@ namespace ProjectEye.Core.Service
         {
             Exit();
         }
-        #endregion
-
-        #region 保存光标坐标
-        /// <summary>
-        /// 保存光标坐标
-        /// </summary>
-        private void SaveCursorPos()
-        {
-            Win32APIHelper.GetCursorPos(out Point point);
-            cache["CursorPos"] = point.ToString();
-        }
-        #endregion
-
-        #region 指示光标是否变化了
-        /// <summary>
-        /// 指示光标是否变化了
-        /// </summary>
-        /// <returns></returns>
-        private bool IsCursorPosChanged()
-        {
-            Win32APIHelper.GetCursorPos(out Point point);
-            var beforePos = cache["CursorPos"];
-            if (beforePos == null)
-            {
-                return true;
-            }
-            return !(beforePos.ToString() == point.ToString());
-        }
-        #endregion
-
-        #region 指示用户是否离开了电脑
-        /// <summary>
-        /// 指示用户是否离开了电脑
-        /// </summary>
-        /// <returns></returns>
-        private bool IsUserLeave()
-        {
-
-            if (!IsCursorPosChanged() && !AudioHelper.IsWindowsPlayingSound())
-            {
-                //鼠标没动且电脑没在播放声音
-                return true;
-            }
-            return false;
-        }
-
         #endregion
 
         #region 设置预提醒状态

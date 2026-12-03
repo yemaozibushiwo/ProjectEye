@@ -16,6 +16,51 @@ namespace ProjectEye.Core
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool GetCursorPos(out Point lpPoint);
 
+        /// <summary>
+        /// 获取上次键鼠输入信息
+        /// </summary>
+        /// <param name="plii"></param>
+        /// <returns></returns>
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+        /// <summary>
+        /// 上次键鼠输入信息
+        /// </summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct LASTINPUTINFO
+        {
+            /// <summary>
+            /// 结构大小
+            /// </summary>
+            public uint cbSize;
+            /// <summary>
+            /// 上次输入时的系统运行毫秒数
+            /// </summary>
+            public uint dwTime;
+        }
+
+        /// <summary>
+        /// 指定时间点之后是否有过键鼠输入
+        /// </summary>
+        /// <param name="tick">起始时间（Environment.TickCount）</param>
+        /// <returns></returns>
+        public static bool IsUserActiveSince(uint tick)
+        {
+            var info = new LASTINPUTINFO();
+            info.cbSize = (uint)Marshal.SizeOf(info);
+            if (!GetLastInputInfo(ref info))
+            {
+                return false;
+            }
+            //使用无符号运算，兼容 TickCount 约 49 天后的回绕
+            uint now = unchecked((uint)Environment.TickCount);
+            uint idle = now - info.dwTime;
+            uint away = now - tick;
+            return idle < away;
+        }
+
         #region 窗口类
         /// <summary>
         /// 获取窗口标题

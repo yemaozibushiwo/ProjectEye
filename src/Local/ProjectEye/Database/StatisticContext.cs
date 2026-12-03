@@ -1,6 +1,8 @@
 ﻿using ProjectEye.Core.Models.Statistic;
+using System;
 using System.Data.Entity;
 using System.Data.SQLite;
+using System.IO;
 
 namespace ProjectEye.Database
 {
@@ -22,10 +24,23 @@ namespace ProjectEye.Database
         public StatisticContext()
        : base(new SQLiteConnection()
        {
-           ConnectionString = "Data Source=.\\Data\\data.db"
+           ConnectionString = "Data Source=" + GetDataBasePath()
        }, true)
         {
             DbConfiguration.SetConfiguration(new SQLiteConfiguration());
+        }
+
+        /// <summary>
+        /// 获取统计数据库完整路径，固定为程序目录下的 Data\data.db，避免受启动时工作目录影响
+        /// </summary>
+        private static string GetDataBasePath()
+        {
+            string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data");
+            if (!Directory.Exists(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            return Path.Combine(dir, "data.db");
         }
 
         protected override void OnModelCreating(DbModelBuilder modelBuilder)
